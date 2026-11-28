@@ -1,0 +1,57 @@
+# GitHub Actions 工作流 · 每日壁纸抓取
+# 放到仓库 .github/workflows/daily-wall.yml
+#
+# ===== 完整部署步骤（免费，零域名）=====
+# 1. 新建 public 仓库，例如 nexus-wallpaper；把本工程的 tools/gh-wall-fetch.js
+#    和本文件按下面路径提交：tools/gh-wall-fetch.js + .github/workflows/daily-wall.yml
+#    ⚠️ 必须 public：jsDelivr 只给公共仓库做 CDN
+# 2. 仓库 Settings → Pages → Build and deployment → Source 选 "GitHub Actions"
+#    ⚠️ 如果 GitHub 自动生成了 .github/workflows/static.yml，删掉它，否则会覆盖产物
+# 3. Actions 跑成功后，仓库里会有 tools/site/wall/<date>/meta.json + part-0..8.json
+# 4. 验证 CDN：https://cdn.jsdelivr.net/gh/<用户>/<仓库>@main/tools/site/wall/<date>/meta.json
+# 5. 把上面 URL 的 @main 之前那段填进手表端 wallpaper.js 的 WALL_BASE
+#    （形如 https://cdn.jsdelivr.net/gh/<用户>/<仓库>@main/tools/site/wall）
+# 6. 想立刻验一次：Actions 页面点 "Run workflow" 手动触发，不必等定时
+
+name: Daily wallpaper
+
+on:
+  schedule:
+    # UTC 09:00 = 北京时间 17:00，Bing 当日图已更新（约北京 16:00 后）。
+    # 必须跑在更新后，否则「今天抓到的」其实是昨天的图，目录名却写成今天 → 手表看到旧图。
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Fetch and slice Bing wallpaper
+        run: node tools/gh-wall-fetch.js tools/site
+
+      - name: Keep only last 7 days
+        run: |
+          cd tools/site/wall
+          ls -1 | sort | head -n -7 | xargs -r rm -rf
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add tools/site
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore: daily wallpaper $(date -u +%Y%m%d)"
+            git push
+          fi
